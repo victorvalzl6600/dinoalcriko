@@ -39,140 +39,259 @@ p{color:var(--muted);font-size:14px;margin:10px 0 0}
   <canvas id="c" width="800" height="300"></canvas>
   <button id="b">▶ JUGAR</button>
   <p>Espacio / ↑ salta · ↓ agacharse · en celular: toca para saltar, desliza hacia abajo para agacharte</p>
-<div class="lb"><h2>🏆 Tabla de clasificación</h2>
-<input id="nm" maxlength="14" placeholder="Tu nombre">
-<ol id="lb"></ol>
-<small id="ln">Los puntajes se guardan en este navegador.</small></div>
+  <div class="lb">
+    <h2>🏆 Tabla de clasificación</h2>
+    <input id="nm" maxlength="14" placeholder="Tu nombre">
+    <ol id="lb"></ol>
+    <small id="ln">Cargando tabla…</small>
+  </div>
 </div>
-<script>
-const c=document.getElementById('c'),x=c.getContext('2d'),W=800,G=250;
-const sEl=document.getElementById('s'),hEl=document.getElementById('h'),btn=document.getElementById('b');
-let hi=0;try{hi=+localStorage.getItem('dino-hi')||0}catch(e){}
-hEl.textContent=hi;
-let d,obs,speed,score,over,run=false,t=0,last=0,clouds=[];
-function reset(){d={y:0,vy:0,duck:false};obs=[];speed=300;score=0;over=false;t=0;
-clouds=[{x:200,y:60},{x:550,y:90},{x:780,y:50}];}
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getFirestore, collection, doc, setDoc, onSnapshot, query, orderBy, limit, getDoc } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDCeC7WiLk6b0k6TQz22-Up9AsAxXyU964",
+  authDomain: "dino-run1.firebaseapp.com",
+  projectId: "dino-run1",
+  storageBucket: "dino-run1.firebasestorage.app",
+  messagingSenderId: "199877141368",
+  appId: "1:199877141368:web:e87a98ad83074f78c35e8d",
+  measurementId: "G-BE61EGNXNM"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+
+const c = document.getElementById('c'), x = c.getContext('2d'), W = 800, G = 250;
+const sEl = document.getElementById('s'), hEl = document.getElementById('h'), btn = document.getElementById('b');
+const nameIn = document.getElementById('nm'), list = document.getElementById('lb'), note = document.getElementById('ln');
+
+let hi = 0;
+try { hi = +localStorage.getItem('dino-hi') || 0 } catch(e) {}
+hEl.textContent = hi;
+
+let d, obs, speed, score, over, run = false, t = 0, last = 0, clouds = [];
+let myId = null, best = 0;
+
+try { nameIn.value = localStorage.getItem('dino-name') || '' } catch(e) {}
+try {
+  myId = localStorage.getItem('dino-uid');
+  if (!myId) {
+    myId = 'u_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    localStorage.setItem('dino-uid', myId);
+  }
+} catch(e) {
+  myId = 'u_' + Math.random().toString(36).slice(2);
+}
+
+function reset() {
+  d = { y: 0, vy: 0, duck: false };
+  obs = [];
+  speed = 300;
+  score = 0;
+  over = false;
+  t = 0;
+  clouds = [{ x: 200, y: 60 }, { x: 550, y: 90 }, { x: 780, y: 50 }];
+}
 reset();
-function jump(){if(!run){start();return}if(over)return;if(d.y===0)d.vy=700}
-function start(){reset();run=true;btn.textContent='▶ JUGAR';last=performance.now();requestAnimationFrame(loop)}
-function box(){return d.duck?{x:64,y:G-d.y-26,w:42,h:26}:{x:70,y:G-d.y-38,w:30,h:38}}
-function loop(n){
-  if(!run)return;
-  const dt=Math.min((n-last)/1000,.05);last=n;
-  if(!over){
-    t+=dt;score+=dt*speed/30;speed+=dt*6;
-    d.vy-=1900*dt;d.y+=d.vy*dt;if(d.y<=0){d.y=0;d.vy=0}
-    if(d.y>0&&d.duck&&d.vy>-600)d.vy=-600;
-    const lastO=obs[obs.length-1];
-    if(!lastO||lastO.x<W-300-Math.random()*300){
-      const bird=score>40&&Math.random()<.4;
-      if(bird){const hs=[6,30,60];obs.push({x:W+20,e:'🦅',s:40,k:1,n:1,w:32,h:20,h0:hs[Math.floor(Math.random()*3)]})}
-      else{const k=.7+Math.random()*.8,n=k<1?1+Math.floor(Math.random()*3):(Math.random()<.25?2:1);obs.push({x:W+20,e:'🌵',s:44*k,k,n,w:(n-1)*22*k+20*k,h:36*k,h0:0})}
-    }
-    obs.forEach(o=>o.x-=speed*dt);
-    obs=obs.filter(o=>o.x>-60);
-    clouds.forEach(k=>{k.x-=speed*dt*.2;if(k.x<-50)k.x=W+50});
-    const b=box();
-    for(const o of obs){
-      const oy=G-o.h0-o.h;
-      if(b.x+b.w>o.x&&b.x<o.x+o.w&&b.y+b.h>oy&&b.y<oy+o.h){
-        over=true;btn.textContent='↻ REINTENTAR';
-        if(score>hi){hi=Math.floor(score);hEl.textContent=hi;try{localStorage.setItem('dino-hi',hi)}catch(e){}}
-        submit(Math.floor(score));
+
+function jump() {
+  if (!run) { start(); return }
+  if (over) return;
+  if (d.y === 0) d.vy = 700;
+}
+function start() {
+  reset();
+  run = true;
+  btn.textContent = '▶ JUGAR';
+  last = performance.now();
+  requestAnimationFrame(loop);
+}
+function box() {
+  return d.duck
+    ? { x: 64, y: G - d.y - 26, w: 42, h: 26 }
+    : { x: 70, y: G - d.y - 38, w: 30, h: 38 };
+}
+
+function loop(n) {
+  if (!run) return;
+  const dt = Math.min((n - last) / 1000, .05);
+  last = n;
+  if (!over) {
+    t += dt;
+    score += dt * speed / 30;
+    speed += dt * 6;
+    d.vy -= 1900 * dt;
+    d.y += d.vy * dt;
+    if (d.y <= 0) { d.y = 0; d.vy = 0 }
+    if (d.y > 0 && d.duck && d.vy > -600) d.vy = -600;
+
+    const lastO = obs[obs.length - 1];
+    if (!lastO || lastO.x < W - 300 - Math.random() * 300) {
+      const bird = score > 40 && Math.random() < .4;
+      if (bird) {
+        const hs = [6, 30, 60];
+        obs.push({ x: W + 20, e: '🦅', s: 40, k: 1, n: 1, w: 32, h: 20, h0: hs[Math.floor(Math.random() * 3)] });
+      } else {
+        const k = .7 + Math.random() * .8;
+        const n = k < 1 ? 1 + Math.floor(Math.random() * 3) : (Math.random() < .25 ? 2 : 1);
+        obs.push({ x: W + 20, e: '🌵', s: 44 * k, k, n, w: (n - 1) * 22 * k + 20 * k, h: 36 * k, h0: 0 });
       }
     }
-    sEl.textContent=Math.floor(score);
+    obs.forEach(o => o.x -= speed * dt);
+    obs = obs.filter(o => o.x > -60);
+    clouds.forEach(k => { k.x -= speed * dt * .2; if (k.x < -50) k.x = W + 50 });
+
+    const b = box();
+    for (const o of obs) {
+      const oy = G - o.h0 - o.h;
+      if (b.x + b.w > o.x && b.x < o.x + o.w && b.y + b.h > oy && b.y < oy + o.h) {
+        over = true;
+        btn.textContent = '↻ REINTENTAR';
+        const sc = Math.floor(score);
+        if (sc > hi) {
+          hi = sc;
+          hEl.textContent = hi;
+          try { localStorage.setItem('dino-hi', hi) } catch(e) {}
+        }
+        submit(sc);
+      }
+    }
+    sEl.textContent = Math.floor(score);
   }
   draw();
-  if(!over)requestAnimationFrame(loop);
+  if (!over) requestAnimationFrame(loop);
 }
-function draw(){
-  x.clearRect(0,0,W,300);
-  x.font='30px serif';x.textBaseline='middle';x.textAlign='left';
-  clouds.forEach(k=>x.fillText('☁️',k.x,k.y));
-  x.fillStyle='#334155';x.fillRect(0,G,W,3);
-  for(let i=0;i<8;i++)x.fillRect(((i*130-t*speed*.8)%W+W)%W,G+12,20,2);
-  x.textAlign='center';
-  obs.forEach(o=>{x.font=o.s+'px serif';for(let i=0;i<o.n;i++)x.fillText(o.e,o.x+(o.e==='🦅'?o.w/2:10*o.k+i*22*o.k),G-o.h0-o.h/2+(o.e==='🌵'?2*o.k:0))});
-  const b=box(),cx=b.x+b.w/2,cy=b.y+b.h/2;
-  x.save();x.translate(cx,cy);x.scale(d.duck?-1.2:-1,d.duck?.65:1);
-  x.font='46px serif';
-  x.fillText('🦖',0,2);
+
+function draw() {
+  x.clearRect(0, 0, W, 300);
+  x.font = '30px serif';
+  x.textBaseline = 'middle';
+  x.textAlign = 'left';
+  clouds.forEach(k => x.fillText('☁️', k.x, k.y));
+  x.fillStyle = '#334155';
+  x.fillRect(0, G, W, 3);
+  for (let i = 0; i < 8; i++) x.fillRect(((i * 130 - t * speed * .8) % W + W) % W, G + 12, 20, 2);
+  x.textAlign = 'center';
+  obs.forEach(o => {
+    x.font = o.s + 'px serif';
+    for (let i = 0; i < o.n; i++)
+      x.fillText(o.e, o.x + (o.e === '🦅' ? o.w / 2 : 10 * o.k + i * 22 * o.k), G - o.h0 - o.h / 2 + (o.e === '🌵' ? 2 * o.k : 0));
+  });
+  const b = box(), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  x.save();
+  x.translate(cx, cy);
+  x.scale(d.duck ? -1.2 : -1, d.duck ? .65 : 1);
+  x.font = '46px serif';
+  x.fillText('🦖', 0, 2);
   x.restore();
-  x.textAlign='left';
-  if(over){x.fillStyle='#f1f5f9';x.font='bold 34px Arial';x.textAlign='center';
-    x.fillText('¡GAME OVER!',W/2,140);x.textAlign='left'}
-  if(!run){x.fillStyle='#94a3b8';x.font='bold 20px Arial';x.textAlign='center';
-    x.fillText('Presiona JUGAR o Espacio',W/2,140);x.textAlign='left'}
+  x.textAlign = 'left';
+  if (over) {
+    x.fillStyle = '#f1f5f9';
+    x.font = 'bold 34px Arial';
+    x.textAlign = 'center';
+    x.fillText('¡GAME OVER!', W / 2, 140);
+    x.textAlign = 'left';
+  }
+  if (!run) {
+    x.fillStyle = '#94a3b8';
+    x.font = 'bold 20px Arial';
+    x.textAlign = 'center';
+    x.fillText('Presiona JUGAR o Espacio', W / 2, 140);
+    x.textAlign = 'left';
+  }
 }
-addEventListener('keydown',e=>{
-  if(e.code==='Space'||e.code==='ArrowUp'){e.preventDefault();
-    if(over){start()}else jump()}
-  if(e.code==='ArrowDown'){e.preventDefault();d.duck=true}
+
+addEventListener('keydown', e => {
+  if (e.code === 'Space' || e.code === 'ArrowUp') {
+    e.preventDefault();
+    if (over) start(); else jump();
+  }
+  if (e.code === 'ArrowDown') { e.preventDefault(); d.duck = true }
 });
-addEventListener('keyup',e=>{if(e.code==='ArrowDown')d.duck=false});
-let sy=null,sw=false;
-c.addEventListener('pointerdown',e=>{sy=e.clientY;sw=false;if(over){start();sy=null}});
-c.addEventListener('pointermove',e=>{if(sy!==null&&e.clientY-sy>25){d.duck=true;sw=true}});
-addEventListener('pointerup',()=>{if(sy!==null){if(!sw)jump();d.duck=false;sy=null}});
-btn.onclick=start;
+addEventListener('keyup', e => { if (e.code === 'ArrowDown') d.duck = false });
 
-/* —— Clasificación local (sin Claude) —— */
-const nameIn=document.getElementById('nm'),list=document.getElementById('lb');
-const LB_KEY='dino-leaderboard';
-try{nameIn.value=localStorage.getItem('dino-name')||''}catch(e){}
+let sy = null, sw = false;
+c.addEventListener('pointerdown', e => {
+  sy = e.clientY; sw = false;
+  if (over) { start(); sy = null }
+});
+c.addEventListener('pointermove', e => {
+  if (sy !== null && e.clientY - sy > 25) { d.duck = true; sw = true }
+});
+addEventListener('pointerup', () => {
+  if (sy !== null) { if (!sw) jump(); d.duck = false; sy = null }
+});
+btn.onclick = start;
 
-function loadScores(){
-  try{
-    const raw=localStorage.getItem(LB_KEY);
-    return raw?JSON.parse(raw):[];
-  }catch(e){return[]}
+function curName() {
+  return (nameIn.value.trim() || 'Jugador').slice(0, 14);
 }
-function saveScores(arr){
-  try{localStorage.setItem(LB_KEY,JSON.stringify(arr.slice(0,10)))}catch(e){}
-}
-function render(){
-  const docs=loadScores();
-  list.textContent='';
-  if(!docs.length){
-    const li=document.createElement('li');
-    li.textContent='Aún no hay puntajes. ¡Sé el primero!';
+
+function render(docs) {
+  list.textContent = '';
+  if (!docs.length) {
+    const li = document.createElement('li');
+    li.textContent = 'Aún no hay puntajes. ¡Sé el primero!';
     list.append(li);
     return;
   }
-  const myName=curName();
-  docs.forEach((v,i)=>{
-    const li=document.createElement('li');
-    const a=document.createElement('span');
-    const b=document.createElement('b');
-    a.textContent=(['🥇','🥈','🥉'][i]||(i+1)+'.')+' '+v.name;
-    b.textContent=v.score;
-    li.append(a,b);
-    if(v.name===myName)li.className='me';
+  docs.forEach((d, i) => {
+    const v = d.data();
+    const li = document.createElement('li');
+    const a = document.createElement('span');
+    const b = document.createElement('b');
+    a.textContent = (['🥇', '🥈', '🥉'][i] || (i + 1) + '.') + ' ' + v.name;
+    b.textContent = v.score;
+    li.append(a, b);
+    if (d.id === myId) li.className = 'me';
     list.append(li);
   });
 }
-function curName(){return (nameIn.value.trim()||'Jugador').slice(0,14)}
-function submit(sc){
-  const name=curName();
-  let docs=loadScores();
-  const existing=docs.findIndex(e=>e.name===name);
-  if(existing>=0){
-    if(sc<=docs[existing].score){render();return}
-    docs[existing].score=sc;
-    docs[existing].ts=Date.now();
-  }else{
-    docs.push({name,score:sc,ts:Date.now()});
+
+const q = query(collection(db, 'scores'), orderBy('score', 'desc'), limit(10));
+onSnapshot(q, snap => {
+  render(snap.docs);
+  note.textContent = 'Tabla global · todos los jugadores';
+}, err => {
+  note.textContent = 'Error al cargar la tabla. Revisa las reglas de Firebase.';
+  console.error(err);
+});
+
+(async () => {
+  try {
+    const mine = await getDoc(doc(db, 'scores', myId));
+    if (mine.exists()) best = mine.data().score || 0;
+  } catch (e) {}
+})();
+
+async function submit(sc) {
+  if (sc <= best) return;
+  try {
+    await setDoc(doc(db, 'scores', myId), {
+      name: curName(),
+      score: sc,
+      ts: Date.now()
+    }, { merge: true });
+    best = sc;
+    note.textContent = '¡Puntaje guardado!';
+  } catch (e) {
+    note.textContent = 'No se pudo guardar. Revisa las reglas de Firebase.';
+    console.error(e);
   }
-  docs.sort((a,b)=>b.score-a.score||a.ts-b.ts);
-  saveScores(docs);
-  render();
 }
-nameIn.onchange=()=>{
-  try{localStorage.setItem('dino-name',nameIn.value)}catch(e){}
-  render();
+
+nameIn.onchange = async () => {
+  try { localStorage.setItem('dino-name', nameIn.value) } catch (e) {}
+  if (best > 0) {
+    try {
+      await setDoc(doc(db, 'scores', myId), { name: curName() }, { merge: true });
+    } catch (e) {}
+  }
 };
-render();
+
 draw();
 </script>
 </body>
