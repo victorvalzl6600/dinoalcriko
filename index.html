@@ -41,7 +41,8 @@ p{color:var(--muted);font-size:14px;margin:10px 0 0}
   <p>Espacio / ↑ salta · ↓ agacharse · en celular: toca para saltar, desliza hacia abajo para agacharte</p>
 <div class="lb"><h2>🏆 Tabla de clasificación</h2>
 <input id="nm" maxlength="14" placeholder="Tu nombre">
-<ol id="lb"></ol><small id="ln"></small></div>
+<ol id="lb"></ol>
+<small id="ln">Los puntajes se guardan en este navegador.</small></div>
 </div>
 <script>
 const c=document.getElementById('c'),x=c.getContext('2d'),W=800,G=250;
@@ -62,7 +63,6 @@ function loop(n){
     t+=dt;score+=dt*speed/30;speed+=dt*6;
     d.vy-=1900*dt;d.y+=d.vy*dt;if(d.y<=0){d.y=0;d.vy=0}
     if(d.y>0&&d.duck&&d.vy>-600)d.vy=-600;
-    // spawn
     const lastO=obs[obs.length-1];
     if(!lastO||lastO.x<W-300-Math.random()*300){
       const bird=score>40&&Math.random()<.4;
@@ -116,31 +116,64 @@ c.addEventListener('pointerdown',e=>{sy=e.clientY;sw=false;if(over){start();sy=n
 c.addEventListener('pointermove',e=>{if(sy!==null&&e.clientY-sy>25){d.duck=true;sw=true}});
 addEventListener('pointerup',()=>{if(sy!==null){if(!sw)jump();d.duck=false;sy=null}});
 btn.onclick=start;
-const nameIn=document.getElementById('nm'),list=document.getElementById('lb'),note=document.getElementById('ln');
-let db=null,uid=null,best=0;
+
+/* —— Clasificación local (sin Claude) —— */
+const nameIn=document.getElementById('nm'),list=document.getElementById('lb');
+const LB_KEY='dino-leaderboard';
 try{nameIn.value=localStorage.getItem('dino-name')||''}catch(e){}
-function render(docs){list.textContent='';
-  if(!docs.length){const li=document.createElement('li');li.textContent='Aún no hay puntajes. ¡Sé el primero!';list.append(li);return}
-  docs.forEach((d,i)=>{const v=d.data(),li=document.createElement('li'),a=document.createElement('span'),b=document.createElement('b');
-    a.textContent=(['🥇','🥈','🥉'][i]||(i+1)+'.')+' '+v.name;b.textContent=v.score;li.append(a,b);
-    if(d.id===uid)li.className='me';list.append(li)})}
-async function initBoard(){
-  try{if(!window.claude)throw 0;
-    const [d,u]=await Promise.all([claude.use('db'),claude.use('user')]);
-    if(!d||!u)throw 0;db=d;uid=await u.id();if(!uid)throw 0;
-    db.collection('scores').orderBy('score','desc').limit(10).onSnapshot(s=>render(s.docs),()=>{note.textContent='No se pudo cargar la tabla.'});
-    const mine=await db.doc('scores/'+uid).get();if(mine.exists)best=mine.data().score;
-  }catch(e){note.textContent='Abre el enlace con tu cuenta de Claude para ver y guardar la tabla.'}}
-initBoard();
+
+function loadScores(){
+  try{
+    const raw=localStorage.getItem(LB_KEY);
+    return raw?JSON.parse(raw):[];
+  }catch(e){return[]}
+}
+function saveScores(arr){
+  try{localStorage.setItem(LB_KEY,JSON.stringify(arr.slice(0,10)))}catch(e){}
+}
+function render(){
+  const docs=loadScores();
+  list.textContent='';
+  if(!docs.length){
+    const li=document.createElement('li');
+    li.textContent='Aún no hay puntajes. ¡Sé el primero!';
+    list.append(li);
+    return;
+  }
+  const myName=curName();
+  docs.forEach((v,i)=>{
+    const li=document.createElement('li');
+    const a=document.createElement('span');
+    const b=document.createElement('b');
+    a.textContent=(['🥇','🥈','🥉'][i]||(i+1)+'.')+' '+v.name;
+    b.textContent=v.score;
+    li.append(a,b);
+    if(v.name===myName)li.className='me';
+    list.append(li);
+  });
+}
 function curName(){return (nameIn.value.trim()||'Jugador').slice(0,14)}
-async function submit(sc){
-  if(!db||!uid||sc<=best)return;
-  try{await db.doc('scores/'+uid).set({name:curName(),score:sc,ts:Date.now()});best=sc;note.textContent=''}
-  catch(e){note.textContent='Solo quienes tienen permiso de Colaborador pueden guardar puntajes.'}}
-nameIn.onchange=async()=>{try{localStorage.setItem('dino-name',nameIn.value)}catch(e){}
-  if(db&&uid&&best>0){try{await db.doc('scores/'+uid).update({name:curName()})}catch(e){}}};
+function submit(sc){
+  const name=curName();
+  let docs=loadScores();
+  const existing=docs.findIndex(e=>e.name===name);
+  if(existing>=0){
+    if(sc<=docs[existing].score){render();return}
+    docs[existing].score=sc;
+    docs[existing].ts=Date.now();
+  }else{
+    docs.push({name,score:sc,ts:Date.now()});
+  }
+  docs.sort((a,b)=>b.score-a.score||a.ts-b.ts);
+  saveScores(docs);
+  render();
+}
+nameIn.onchange=()=>{
+  try{localStorage.setItem('dino-name',nameIn.value)}catch(e){}
+  render();
+};
+render();
 draw();
 </script>
 </body>
 </html>
-
