@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Di No al Crico</title>
+<style>
+:root{--bg:#0b1020;--card:#1b2538;--text:#f1f5f9;--muted:#94a3b8;--green:#22c55e;--gold:#facc15;--ground:#334155;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0b1020;--card:#1b2538;--text:#f1f5f9}}
+:root[data-theme="dark"]{--bg:#0b1020;--card:#1b2538;--text:#f1f5f9}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);font-family:Arial,Helvetica,sans-serif;display:flex;align-items:center;justify-content:center;padding:16px}
+.card{background:var(--card);border-radius:20px;padding:20px;width:100%;max-width:840px;text-align:center}
+h1{margin:0 0 6px;font-size:28px}
+.tag{display:inline-block;background:#334155;color:var(--gold);font-size:13px;font-weight:bold;padding:3px 12px;border-radius:12px;margin-bottom:12px}
+canvas{width:100%;height:auto;background:var(--bg);border-radius:12px;display:block;touch-action:none}
+.hud{display:flex;justify-content:space-between;font-weight:bold;margin:0 4px 8px;color:var(--muted)}
+.hud b{color:var(--text)}
+button{margin-top:14px;background:var(--green);color:#04210f;border:0;border-radius:24px;padding:12px 30px;font-size:17px;font-weight:bold;cursor:pointer}
+p{color:var(--muted);font-size:14px;margin:10px 0 0}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Di No al Crico</h1>
+  <span class="tag">Arcade</span>
+  <div class="hud"><span>Puntos: <b id="s">0</b></span><span>Récord: <b id="h">0</b></span></div>
+  <canvas id="c" width="800" height="300"></canvas>
+  <button id="b">▶ JUGAR</button>
+  <p>Espacio / ↑ salta · ↓ agacharse · en celular: toca para saltar, desliza hacia abajo para agacharte</p>
+</div>
+<script>
+const c=document.getElementById('c'),x=c.getContext('2d'),W=800,G=250;
+const sEl=document.getElementById('s'),hEl=document.getElementById('h'),btn=document.getElementById('b');
+let hi=0;try{hi=+localStorage.getItem('dino-hi')||0}catch(e){}
+hEl.textContent=hi;
+let d,obs,speed,score,over,run=false,t=0,last=0,clouds=[];
+function reset(){d={y:0,vy:0,duck:false};obs=[];speed=300;score=0;over=false;t=0;
+clouds=[{x:200,y:60},{x:550,y:90},{x:780,y:50}];}
+reset();
+function jump(){if(!run){start();return}if(over)return;if(d.y===0)d.vy=700}
+function start(){reset();run=true;btn.textContent='▶ JUGAR';last=performance.now();requestAnimationFrame(loop)}
+function box(){return d.duck?{x:64,y:G-d.y-26,w:42,h:26}:{x:70,y:G-d.y-38,w:30,h:38}}
+function loop(n){
+  if(!run)return;
+  const dt=Math.min((n-last)/1000,.05);last=n;
+  if(!over){
+    t+=dt;score+=dt*speed/30;speed+=dt*6;
+    d.vy-=1900*dt;d.y+=d.vy*dt;if(d.y<=0){d.y=0;d.vy=0}
+    if(d.y>0&&d.duck&&d.vy>-600)d.vy=-600;
+    // spawn
+    const lastO=obs[obs.length-1];
+    if(!lastO||lastO.x<W-300-Math.random()*300){
+      const bird=score>40&&Math.random()<.4;
+      if(bird){const hs=[6,30,60];obs.push({x:W+20,e:'🦅',s:40,k:1,n:1,w:32,h:20,h0:hs[Math.floor(Math.random()*3)]})}
+      else{const k=.7+Math.random()*.8,n=k<1?1+Math.floor(Math.random()*3):(Math.random()<.25?2:1);obs.push({x:W+20,e:'🌵',s:44*k,k,n,w:(n-1)*22*k+20*k,h:36*k,h0:0})}
+    }
+    obs.forEach(o=>o.x-=speed*dt);
+    obs=obs.filter(o=>o.x>-60);
+    clouds.forEach(k=>{k.x-=speed*dt*.2;if(k.x<-50)k.x=W+50});
+    const b=box();
+    for(const o of obs){
+      const oy=G-o.h0-o.h;
+      if(b.x+b.w>o.x&&b.x<o.x+o.w&&b.y+b.h>oy&&b.y<oy+o.h){
+        over=true;btn.textContent='↻ REINTENTAR';
+        if(score>hi){hi=Math.floor(score);hEl.textContent=hi;try{localStorage.setItem('dino-hi',hi)}catch(e){}}
+      }
+    }
+    sEl.textContent=Math.floor(score);
+  }
+  draw();
+  if(!over)requestAnimationFrame(loop);
+}
+function draw(){
+  x.clearRect(0,0,W,300);
+  x.font='30px serif';x.textBaseline='middle';x.textAlign='left';
+  clouds.forEach(k=>x.fillText('☁️',k.x,k.y));
+  x.fillStyle='#334155';x.fillRect(0,G,W,3);
+  for(let i=0;i<8;i++)x.fillRect(((i*130-t*speed*.8)%W+W)%W,G+12,20,2);
+  x.textAlign='center';
+  obs.forEach(o=>{x.font=o.s+'px serif';for(let i=0;i<o.n;i++)x.fillText(o.e,o.x+(o.e==='🦅'?o.w/2:10*o.k+i*22*o.k),G-o.h0-o.h/2+(o.e==='🌵'?2*o.k:0))});
+  const b=box(),cx=b.x+b.w/2,cy=b.y+b.h/2;
+  x.save();x.translate(cx,cy);x.scale(d.duck?-1.2:-1,d.duck?.65:1);
+  x.font='46px serif';
+  x.fillText('🦖',0,2);
+  x.restore();
+  x.textAlign='left';
+  if(over){x.fillStyle='#f1f5f9';x.font='bold 34px Arial';x.textAlign='center';
+    x.fillText('¡GAME OVER!',W/2,140);x.textAlign='left'}
+  if(!run){x.fillStyle='#94a3b8';x.font='bold 20px Arial';x.textAlign='center';
+    x.fillText('Presiona JUGAR o Espacio',W/2,140);x.textAlign='left'}
+}
+addEventListener('keydown',e=>{
+  if(e.code==='Space'||e.code==='ArrowUp'){e.preventDefault();
+    if(over){start()}else jump()}
+  if(e.code==='ArrowDown'){e.preventDefault();d.duck=true}
+});
+addEventListener('keyup',e=>{if(e.code==='ArrowDown')d.duck=false});
+let sy=null,sw=false;
+c.addEventListener('pointerdown',e=>{sy=e.clientY;sw=false;if(over){start();sy=null}});
+c.addEventListener('pointermove',e=>{if(sy!==null&&e.clientY-sy>25){d.duck=true;sw=true}});
+addEventListener('pointerup',()=>{if(sy!==null){if(!sw)jump();d.duck=false;sy=null}});
+btn.onclick=start;
+draw();
+</script>
+</body>
+</html>
