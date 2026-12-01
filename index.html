@@ -20,6 +20,15 @@ canvas{width:100%;height:auto;background:var(--bg);border-radius:12px;display:bl
 .hud b{color:var(--text)}
 button{margin-top:14px;background:var(--green);color:#04210f;border:0;border-radius:24px;padding:12px 30px;font-size:17px;font-weight:bold;cursor:pointer}
 p{color:var(--muted);font-size:14px;margin:10px 0 0}
+.lb{margin-top:18px;text-align:left;background:#0b1020;border-radius:14px;padding:14px}
+.lb h2{margin:0 0 10px;font-size:18px;text-align:center}
+.lb input{width:100%;padding:9px 12px;border-radius:10px;border:1px solid #334155;background:var(--card);color:var(--text);font-size:15px;margin-bottom:10px}
+.lb ol{list-style:none;margin:0;padding:0}
+.lb li{display:flex;justify-content:space-between;padding:7px 10px;border-radius:8px;font-size:15px}
+.lb li:nth-child(odd){background:#1b2538}
+.lb li.me{outline:2px solid var(--green)}
+.lb li b{color:var(--gold)}
+.lb small{display:block;text-align:center;color:var(--muted);margin-top:8px}
 </style>
 </head>
 <body>
@@ -30,6 +39,9 @@ p{color:var(--muted);font-size:14px;margin:10px 0 0}
   <canvas id="c" width="800" height="300"></canvas>
   <button id="b">▶ JUGAR</button>
   <p>Espacio / ↑ salta · ↓ agacharse · en celular: toca para saltar, desliza hacia abajo para agacharte</p>
+<div class="lb"><h2>🏆 Tabla de clasificación</h2>
+<input id="nm" maxlength="14" placeholder="Tu nombre">
+<ol id="lb"></ol><small id="ln"></small></div>
 </div>
 <script>
 const c=document.getElementById('c'),x=c.getContext('2d'),W=800,G=250;
@@ -66,6 +78,7 @@ function loop(n){
       if(b.x+b.w>o.x&&b.x<o.x+o.w&&b.y+b.h>oy&&b.y<oy+o.h){
         over=true;btn.textContent='↻ REINTENTAR';
         if(score>hi){hi=Math.floor(score);hEl.textContent=hi;try{localStorage.setItem('dino-hi',hi)}catch(e){}}
+        submit(Math.floor(score));
       }
     }
     sEl.textContent=Math.floor(score);
@@ -103,7 +116,31 @@ c.addEventListener('pointerdown',e=>{sy=e.clientY;sw=false;if(over){start();sy=n
 c.addEventListener('pointermove',e=>{if(sy!==null&&e.clientY-sy>25){d.duck=true;sw=true}});
 addEventListener('pointerup',()=>{if(sy!==null){if(!sw)jump();d.duck=false;sy=null}});
 btn.onclick=start;
+const nameIn=document.getElementById('nm'),list=document.getElementById('lb'),note=document.getElementById('ln');
+let db=null,uid=null,best=0;
+try{nameIn.value=localStorage.getItem('dino-name')||''}catch(e){}
+function render(docs){list.textContent='';
+  if(!docs.length){const li=document.createElement('li');li.textContent='Aún no hay puntajes. ¡Sé el primero!';list.append(li);return}
+  docs.forEach((d,i)=>{const v=d.data(),li=document.createElement('li'),a=document.createElement('span'),b=document.createElement('b');
+    a.textContent=(['🥇','🥈','🥉'][i]||(i+1)+'.')+' '+v.name;b.textContent=v.score;li.append(a,b);
+    if(d.id===uid)li.className='me';list.append(li)})}
+async function initBoard(){
+  try{if(!window.claude)throw 0;
+    const [d,u]=await Promise.all([claude.use('db'),claude.use('user')]);
+    if(!d||!u)throw 0;db=d;uid=await u.id();if(!uid)throw 0;
+    db.collection('scores').orderBy('score','desc').limit(10).onSnapshot(s=>render(s.docs),()=>{note.textContent='No se pudo cargar la tabla.'});
+    const mine=await db.doc('scores/'+uid).get();if(mine.exists)best=mine.data().score;
+  }catch(e){note.textContent='Abre el enlace con tu cuenta de Claude para ver y guardar la tabla.'}}
+initBoard();
+function curName(){return (nameIn.value.trim()||'Jugador').slice(0,14)}
+async function submit(sc){
+  if(!db||!uid||sc<=best)return;
+  try{await db.doc('scores/'+uid).set({name:curName(),score:sc,ts:Date.now()});best=sc;note.textContent=''}
+  catch(e){note.textContent='Solo quienes tienen permiso de Colaborador pueden guardar puntajes.'}}
+nameIn.onchange=async()=>{try{localStorage.setItem('dino-name',nameIn.value)}catch(e){}
+  if(db&&uid&&best>0){try{await db.doc('scores/'+uid).update({name:curName()})}catch(e){}}};
 draw();
 </script>
 </body>
 </html>
+
