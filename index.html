@@ -239,6 +239,34 @@ button.main:hover { filter: brightness(1.08); }
   cursor: pointer;
 }
 
+/* Pinito secreto + aviso */
+.pinito-row { text-align: right; margin-top: 10px; }
+#pinito {
+  background: none; border: 0; font-size: 22px; line-height: 1;
+  cursor: pointer; opacity: .5; padding: 4px 6px; border-radius: 10px;
+  transition: opacity .2s; -webkit-tap-highlight-color: transparent;
+}
+#pinito:hover { opacity: .9; }
+#pinito.wiggle { animation: pinWiggle .35s ease; }
+@keyframes pinWiggle {
+  0% { transform: rotate(0) scale(1); }
+  25% { transform: rotate(-14deg) scale(1.15); }
+  60% { transform: rotate(12deg) scale(1.15); }
+  100% { transform: rotate(0) scale(1); }
+}
+.toast {
+  position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom));
+  transform: translate(-50%, 20px);
+  background: var(--card); color: var(--text);
+  border: 1px solid var(--border); border-radius: 14px;
+  padding: 12px 18px; font-size: 14px; font-weight: 600;
+  box-shadow: 0 8px 28px rgba(0,0,0,.35);
+  opacity: 0; pointer-events: none;
+  transition: opacity .25s, transform .25s;
+  z-index: 50; max-width: min(92vw, 420px); text-align: center;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
 /* Leaderboard */
 .lb {
   margin-top: 18px;
@@ -314,7 +342,7 @@ button.main:hover { filter: brightness(1.08); }
   <div class="controls">
     <button class="main" id="b">▶ JUGAR</button>
   </div>
-  <p class="hint">Espacio / ↑ salta · ↓ agacharse · móvil: toca para saltar, desliza ↓ para agacharte</p>
+  <p class="hint">Espacio / ↑ / W salta · ↓ / S agacharse · móvil: toca para saltar, desliza ↓ para agacharte</p>
 
   <!-- Shop -->
   <div class="panel" id="shop">
@@ -345,11 +373,15 @@ button.main:hover { filter: brightness(1.08); }
     <ol id="lb"></ol>
     <small id="ln">Cargando tabla…</small>
   </div>
+
+  <div class="pinito-row"><button id="pinito" type="button" aria-label="Pinito">🌲</button></div>
 </div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-import { getFirestore, collection, doc, setDoc, onSnapshot, query, orderBy, limit, getDoc } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { getFirestore, collection, doc, setDoc, onSnapshot, query, orderBy, limit, getDoc, where } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDCeC7WiLk6b0k6TQz22-Up9AsAxXyU964",
@@ -383,8 +415,8 @@ const DINO_SKINS = [
   // Recompensas de récord (no se compran)
   { id: 'unicorn', emoji: '🦄', name: 'Unicornio ★', price: -1, milestone: 1500 },
   { id: 'king', emoji: '👑', name: 'Rey Supremo ★★', price: -1, milestone: 2000 },
-  // Skin final: requiere récord de 2000 Y 150 monedas (se compra)
-  { id: 'pablillo', emoji: '', img: PABLO_IMG, name: 'Pablillo ★★★', price: 150, minHi: 2000 },
+  // Skin final: se desbloquea al alcanzar 20 000 puntos
+  { id: 'pablillo', emoji: '', img: PABLO_IMG, name: 'Pablillo ★★★', price: -1, minHi: 20000 },
 ];
 
 const OBS_SKINS = [
@@ -397,7 +429,7 @@ const OBS_SKINS = [
   { id: 'cactus2', emoji: '🪴', name: 'Maceta', price: 40 },
   { id: 'building', emoji: '🏢', name: 'Edificio', price: 160 },
   // Recompensa 1500
-  { id: 'crystal', emoji: '💎', name: 'Cristal ★', price: -1, milestone: 1500 },
+  { id: 'crystal', emoji: '💎', name: 'Peso Pluma ★', price: -1, milestone: 1500 },
 ];
 
 const BIRD_SKINS = [
@@ -434,14 +466,22 @@ let selected = { dino: 'default', obs: 'cactus', bird: 'eagle' };
 let theme = 'dark';
 let mapId = 'classic';
 const CONALEP_MAP_ID = 'conalep';
-const CONALEP_UNLOCK_COINS = 3000;
+const NAVIDAD_MAP_ID = 'navidad';
+const CONALEP_UNLOCK_SCORE = 10000;
+const PABLILLO_UNLOCK_SCORE = 20000;
 let rewardsClaimed = { r1500: false, r2000: false }; // (sin uso, compatibilidad con guardados)
 
 try {
   hi = +localStorage.getItem('dino-hi') || 0;
   coins = +localStorage.getItem('dino-coins') || 0;
   const u = JSON.parse(localStorage.getItem('dino-unlocked') || 'null');
-  if (u) unlocked = u;
+  if (u && typeof u === 'object') {
+    // Se conserva TODO lo que el jugador ya tenía y se asegura que existan las 3 listas
+    ['dino', 'obs', 'bird'].forEach(k => {
+      const saved = Array.isArray(u[k]) ? u[k] : [];
+      unlocked[k] = Array.from(new Set([...unlocked[k], ...saved]));
+    });
+  }
   const um = JSON.parse(localStorage.getItem('dino-unlocked-maps') || 'null');
   if (Array.isArray(um)) unlockedMaps = um;
   const s = JSON.parse(localStorage.getItem('dino-selected') || 'null');
@@ -487,13 +527,21 @@ function saveProgress() {
 }
 
 function unlockConalepIfEligible() {
-  if (coins < CONALEP_UNLOCK_COINS || unlockedMaps.includes(CONALEP_MAP_ID)) return false;
+  if (hi < CONALEP_UNLOCK_SCORE || unlockedMaps.includes(CONALEP_MAP_ID)) return false;
   unlockedMaps.push(CONALEP_MAP_ID);
   saveProgress();
   return true;
 }
 
+function unlockPablilloIfEligible() {
+  if (hi < PABLILLO_UNLOCK_SCORE || unlocked.dino.includes('pablillo')) return false;
+  unlockSkin('dino', 'pablillo');
+  saveProgress();
+  return true;
+}
+
 unlockConalepIfEligible();
+unlockPablilloIfEligible();
 if (mapId === CONALEP_MAP_ID && !unlockedMaps.includes(CONALEP_MAP_ID)) mapId = 'classic';
 
 function unlockSkin(type, id) {
@@ -605,7 +653,7 @@ function playSound(key, vol = 0.28) {
 //    (la punta de la cola, las alas finas o las espinas no matan).
 // 3) La colisión se mide sobre las siluetas, ya escaladas/volteadas/agachadas
 //    exactamente como se dibujan en pantalla.
-const MASK_S = 160, MASK_FONT = 56, ERODE = 3, MIN_OVERLAP = 5;
+const MASK_S = 160, MASK_FONT = 56, ERODE = 1, MIN_OVERLAP = 1;
 const maskCache = {};
 let showHit = false; // tecla H: ver hitboxes
 
@@ -634,7 +682,8 @@ function erodeMask(src, S, r) {
   return out;
 }
 
-function buildMask(key, paint) {
+function buildMask(key, paint, opts) {
+  opts = opts || {};
   if (maskCache[key]) return maskCache[key];
   const S = MASK_S;
   const cv = document.createElement('canvas');
@@ -655,7 +704,15 @@ function buildMask(key, paint) {
     for (let j = S / 2 - 20; j < S / 2 + 20; j++) for (let i = S / 2 - 20; i < S / 2 + 20; i++) m[j * S + i] = 1;
     return { raw: m, m, x0: S / 2 - 20, y0: S / 2 - 20, x1: S / 2 + 19, y1: S / 2 + 19, dbg: null };
   }
-  let m = erodeMask(raw, S, ERODE);
+  // Obstáculos/pájaros: se rellenan los huecos de cada fila (alas, patas) para que no se pueda "colar" por ellos
+  if (opts.fill) {
+    for (let j = 0; j < S; j++) {
+      let a = -1, b = -1;
+      for (let i = 0; i < S; i++) if (raw[j * S + i]) { if (a < 0) a = i; b = i; }
+      if (a >= 0) for (let i = a; i <= b; i++) raw[j * S + i] = 1;
+    }
+  }
+  let m = opts.erode === 0 ? raw : erodeMask(raw, S, opts.erode || ERODE);
   if (!m.some(v => v)) m = raw; // sprite diminuto: no erosionar
   let x0 = S, y0 = S, x1 = -1, y1 = -1;
   for (let j = 0; j < S; j++) {
@@ -687,10 +744,10 @@ function maskFor(skin) {
       if (pabloImg.complete && pabloImg.naturalWidth) g.drawImage(pabloImg, cx - 30, cy - 28, 60, 54);
     });
   }
-  return buildMask('e:' + skin.emoji, (g, cx, cy) => {
+  return buildMask('o:' + skin.emoji, (g, cx, cy) => {
     g.font = MASK_FONT + 'px serif';
     g.fillText(skin.emoji, cx, cy);
-  });
+  }, { fill: true, erode: 0 });
 }
 
 // Posición del dino (la usa draw())
@@ -766,8 +823,8 @@ function overlaps(A, B) {
   const T = Math.max(a.t, b.t), Bm = Math.min(a.b, b.b);
   if (L >= R || T >= Bm) return false;
   let count = 0;
-  for (let wy = T; wy < Bm; wy += 2) {
-    for (let wx = L; wx < R; wx += 2) {
+  for (let wy = T; wy < Bm; wy++) {
+    for (let wx = L; wx < R; wx++) {
       if (pointInPart(A, wx, wy) && pointInPart(B, wx, wy) && ++count >= MIN_OVERLAP) return true;
     }
   }
@@ -777,9 +834,9 @@ function overlaps(A, B) {
 // Revisa también las posiciones intermedias del frame para que
 // nada "atraviese" al dino cuando la velocidad es alta
 function collides(o, prevY, move) {
-  if (o.x > 320 || o.x < -140) return false;
+  if (o.x > 320 || o.x + move < -140) return false;
   const dy = d.y - prevY;
-  const n = Math.max(1, Math.ceil(Math.max(Math.abs(dy), move) / 8));
+  const n = Math.max(1, Math.ceil(Math.max(Math.abs(dy), move) / 2));
   for (let k = 0; k <= n; k++) {
     const f = k / n;
     const A = dinoPose(prevY + dy * f, d.duck);
@@ -821,16 +878,21 @@ function die() {
   const earned = Math.max(1, Math.floor(sc / 8));
   coins += earned;
   const unlockedConalep = unlockConalepIfEligible();
+  const unlockedPablillo = unlockPablilloIfEligible();
   coinsEl.textContent = coins;
   saveProgress();
-  if (unlockedConalep && shopPanel.classList.contains('open')) renderShop();
+  if ((unlockedConalep || unlockedPablillo) && shopPanel.classList.contains('open')) renderShop();
 
   // Sonido de monedas
   if (earned > 0) playSound('coin', 0.38);
 
   // ¿Llegamos a primer lugar?
-  if (unlockedConalep) {
-    note.textContent = '🎉 ¡Mapa Conalep desbloqueado!';
+  if (unlockedConalep && unlockedPablillo) {
+    note.textContent = '🎉 ¡Mapa secreto y Pablillo desbloqueados!';
+  } else if (unlockedConalep) {
+    note.textContent = '🎉 ¡Mapa secreto Conalep desbloqueado!';
+  } else if (unlockedPablillo) {
+    note.textContent = '🎉 ¡Pablillo desbloqueado!';
   } else if (sc > topScore) {
     playSound('win', 0.3);
     note.textContent = `🥇 ¡Nuevo #1! +${earned} 🪙`;
@@ -857,6 +919,8 @@ function hazardKindForMap() {
   if (mapId === 'jurassic') return 'meteor';
   if (mapId === 'nuclear') return 'bomb';
   if (mapId === CONALEP_MAP_ID) return 'tank';
+  if (mapId === NAVIDAD_MAP_ID) return 'star';
+  if (mapId === 'classic') return 'meteor';
   return null;
 }
 
@@ -888,7 +952,7 @@ function updateHazards(dt) {
     if (!bannerShown) {
       bannerShown = true;
       banner = 3;
-      bannerText = HAZARD_TITLES[kind];
+      bannerText = mapId === NAVIDAD_MAP_ID ? '¡LLUVIA DE ESTRELLAS NAVIDEÑAS!' : HAZARD_TITLES[kind];
     }
     hazardTimer -= dt;
     if (hazardTimer <= 0) {
@@ -1071,7 +1135,7 @@ function drawHazards() {
   });
   if (banner > 0) {
     x.globalAlpha = Math.min(1, banner);
-    x.fillStyle = '#fca5a5';
+    x.fillStyle = (mapId === 'classic' && theme !== 'dark') ? '#b91c1c' : '#fca5a5';
     x.font = 'bold 30px system-ui, Arial';
     x.textAlign = 'center';
     x.fillText(bannerText, W / 2, 52);
@@ -1083,13 +1147,29 @@ function drawHazards() {
 // Decorado con siluetas de objetos que existen en la tienda (🌲 🏠 🦇 🦜 🍄 🦕 🦅…).
 // Siempre van DETRÁS del juego, apagados y sin tocar la zona de obstáculos.
 const MAPS = [
-  { id: 'classic', name: 'Clásico', icon: '🏜️' },
-  { id: 'sunset', name: 'Atardecer', icon: '🌇' },
-  { id: 'jungle', name: 'Selva', icon: '🌴' },
-  { id: 'jurassic', name: 'Era Jurásica', icon: '🌋' },
-  { id: 'nuclear', name: 'Ciudad nuclear', icon: '☢️' },
-  { id: CONALEP_MAP_ID, name: 'Conalep', icon: '🏫', unlockCoins: CONALEP_UNLOCK_COINS },
+  { id: 'classic', name: 'Clásico', icon: '🏜️', price: 0 },
+  { id: 'sunset', name: 'Atardecer', icon: '🌇', price: 100 },
+  { id: 'jungle', name: 'Selva', icon: '🌴', price: 150 },
+  { id: 'jurassic', name: 'Era Jurásica', icon: '🌋', price: 200 },
+  { id: 'nuclear', name: 'Ciudad nuclear', icon: '☢️', price: 250 },
+  { id: CONALEP_MAP_ID, name: 'Conalep', icon: '🏫', unlockScore: CONALEP_UNLOCK_SCORE },
+  // Oculto: no aparece en la tienda; se consigue tocando el pinito 3 veces
+  { id: NAVIDAD_MAP_ID, name: 'Navideño', icon: '🎄', hidden: true },
 ];
+
+function ownsMap(mp) {
+  if (!mp.price && !mp.unlockScore && !mp.hidden) return true; // Clásico
+  return unlockedMaps.includes(mp.id);
+}
+
+// Los mapas ahora cuestan monedas: quien ya tenía uno elegido lo conserva
+(function keepCurrentMap() {
+  const mp = MAPS.find(m => m.id === mapId);
+  if (!mp) { mapId = 'classic'; return; }
+  if (ownsMap(mp)) return;
+  if (mp.price > 0) { unlockedMaps.push(mp.id); saveProgress(); }
+  else mapId = 'classic';
+})();
 const PAL = {
   classicDark: { sky: [[0, '#0b1020'], [1, '#1e293b']], line: '#334155', fill: '#1e293b', dash: '#475569' },
   classicLight: { sky: [[0, '#bae6fd'], [1, '#e0f2fe']], line: '#94a3b8', fill: '#cbd5e1', dash: '#64748b' },
@@ -1098,6 +1178,7 @@ const PAL = {
   jurassic: { sky: [[0, '#431407'], [0.55, '#c2410c'], [1, '#fcd34d']], line: '#fbbf24', fill: '#451a03', dash: '#78350f' },
   nuclear: { sky: [[0, '#10150f'], [0.58, '#3f4a27'], [1, '#8a6b32']], line: '#a3a34b', fill: '#282a20', dash: '#69633a' },
   conalep: { sky: [[0, '#7dd3fc'], [0.72, '#dbeafe'], [1, '#fef3c7']], line: '#64748b', fill: '#475569', dash: '#94a3b8' },
+  navidad: { sky: [[0, '#0b1d3a'], [0.6, '#1e3a5f'], [1, '#4a7ba3']], line: '#f8fafc', fill: '#e2e8f0', dash: '#94a3b8' },
 };
 
 const silCache = {};
@@ -1253,6 +1334,87 @@ function sceneNuclear(T) {
   x.globalAlpha = 1;
 }
 
+function sceneNavidad(T) {
+  const lights = ['#f87171', '#fbbf24', '#60a5fa', '#4ade80'];
+
+  // Estrellas titilantes
+  x.fillStyle = '#fefce8';
+  for (let i = 0; i < 30; i++) {
+    x.globalAlpha = 0.25 + 0.55 * Math.abs(Math.sin(T / 70 + i * 1.7));
+    const sz = i % 4 === 0 ? 3 : 2;
+    x.fillRect((i * 149) % W, 30 + (i * 67) % 170, sz, sz);
+  }
+  x.globalAlpha = 1;
+
+  // Luna
+  const mx = wrapX(800, 0.02, T, 120);
+  const mg = x.createRadialGradient(mx, 95, 8, mx, 95, 100);
+  mg.addColorStop(0, 'rgba(254,249,195,.55)');
+  mg.addColorStop(1, 'rgba(254,249,195,0)');
+  x.fillStyle = mg;
+  x.fillRect(mx - 100, 0, 200, 200);
+  x.fillStyle = '#fef9c3';
+  x.beginPath(); x.arc(mx, 95, 26, 0, Math.PI * 2); x.fill();
+
+  // Colinas nevadas
+  hills('#94a3b8', G - 40, 62, 150, 0.05, T, 0.55);
+  hills('#e2e8f0', G - 14, 40, 110, 0.1, T, 0.9);
+
+  // Pinos con lucecitas y un muñeco de nieve
+  [[70, 100], [250, 74], [430, 120], [610, 82], [790, 108], [940, 70]].forEach(([p, s], i) => {
+    const px = wrapX(p, 0.16, T, 120);
+    deco('🌲', s, '#14532d', px, G + 6, 0.95);
+    for (let k = 0; k < 5; k++) {
+      const yy = G + 6 - s * (0.2 + k * 0.15);
+      const dx = (k % 2 ? 1 : -1) * s * 0.2 * (1 - k * 0.17);
+      x.globalAlpha = 0.45 + 0.5 * Math.abs(Math.sin(T / 45 + i * 2 + k * 1.3));
+      x.fillStyle = lights[(i + k) % 4];
+      x.beginPath(); x.arc(px + dx, yy, 2.6, 0, Math.PI * 2); x.fill();
+    }
+    x.globalAlpha = 1;
+  });
+  deco('⛄', 54, null, wrapX(340, 0.16, T, 120), G + 4, 0.95);
+
+  // Santa y su reno cruzando el cielo
+  const sx = wrapX(900, 0.55, T, 140);
+  const sy = 85 + Math.sin(T / 55) * 12;
+  deco('🦌', 32, null, sx - 44, sy + 12, 0.9);
+  deco('🛷', 34, null, sx, sy + 12, 0.9);
+  deco('🎅', 24, null, sx + 2, sy + 2, 0.95);
+
+  // Guirnalda de luces
+  x.strokeStyle = 'rgba(15,23,42,.8)';
+  x.lineWidth = 2;
+  x.beginPath();
+  for (let px = 0; px <= W; px += 20) {
+    const gy = 10 + 9 * Math.abs(Math.sin(px / 62));
+    if (px) x.lineTo(px, gy); else x.moveTo(px, gy);
+  }
+  x.stroke();
+  for (let i = 0; i < 20; i++) {
+    const px = 25 + i * 50;
+    const gy = 10 + 9 * Math.abs(Math.sin(px / 62)) + 4;
+    const tw = 0.55 + 0.45 * Math.sin(T / 30 + i);
+    x.fillStyle = lights[i % 4];
+    x.globalAlpha = 0.25 * tw;
+    x.beginPath(); x.arc(px, gy, 10, 0, Math.PI * 2); x.fill();
+    x.globalAlpha = 0.6 + 0.4 * tw;
+    x.beginPath(); x.arc(px, gy, 4, 0, Math.PI * 2); x.fill();
+  }
+  x.globalAlpha = 1;
+
+  // Nieve cayendo
+  x.fillStyle = '#ffffff';
+  for (let i = 0; i < 45; i++) {
+    const sp = 0.45 + (i % 4) * 0.2;
+    const fx = (((i * 97 + Math.sin(T / 70 + i) * 16 - T * 0.12) % W) + W) % W;
+    const fy = (i * 53 + T * 0.3 * sp) % (G + 10);
+    x.globalAlpha = 0.5 + (i % 3) * 0.18;
+    x.beginPath(); x.arc(fx, fy, 1.4 + (i % 3) * 0.7, 0, Math.PI * 2); x.fill();
+  }
+  x.globalAlpha = 1;
+}
+
 function sceneConalep(T) {
   const sun = x.createRadialGradient(790, 105, 8, 790, 105, 200);
   sun.addColorStop(0, 'rgba(255,255,255,.8)');
@@ -1353,6 +1515,13 @@ function groundDeco(m, T) {
       x.moveTo(px - 8, G + 4); x.lineTo(px + 3, G + 10 + (i % 4) * 2);
       x.lineTo(px + 12, G + 4); x.closePath(); x.fill();
     }
+  } else if (m === NAVIDAD_MAP_ID) {
+    x.fillStyle = '#ffffff';
+    for (let i = 0; i < 12; i++) {
+      x.beginPath();
+      x.ellipse(wrapX(i * 89 + 18, 1, T, 30), G + 28 + (i % 3) * 12, 12 + (i % 3) * 4, 3, 0, 0, Math.PI * 2);
+      x.fill();
+    }
   } else if (m === CONALEP_MAP_ID) {
     x.fillStyle = '#cbd5e1';
     for (let i = 0; i < 12; i++) {
@@ -1382,6 +1551,7 @@ function drawScene(isDark) {
   else if (mapId === 'jungle') sceneJungle(T);
   else if (mapId === 'nuclear') sceneNuclear(T);
   else if (mapId === CONALEP_MAP_ID) sceneConalep(T);
+  else if (mapId === NAVIDAD_MAP_ID) sceneNavidad(T);
   else sceneJurassic(T);
 
   // Suelo
@@ -1398,20 +1568,36 @@ function renderMaps() {
   const el = document.getElementById('mapSkins');
   el.innerHTML = '';
   MAPS.forEach(mp => {
+    const owned = ownsMap(mp);
+    if (mp.hidden && !owned) return; // el mapa oculto solo aparece cuando ya lo tienes
     const on = mapId === mp.id;
-    const locked = mp.unlockCoins && !unlockedMaps.includes(mp.id);
+    const secret = !!mp.unlockScore && !owned;
     const div = document.createElement('div');
-    div.className = 'skin' + (on ? ' selected' : '') + (locked ? ' locked' : '');
+    div.className = 'skin' + (on ? ' selected' : '') + (!owned ? ' locked' : '');
+    let priceText;
+    if (secret) priceText = 'Secreto';
+    else if (!owned) priceText = mp.price + ' 🪙';
+    else if (on) priceText = 'Activo';
+    else priceText = mp.price ? 'Comprado' : mp.id === 'classic' ? 'Gratis' : 'Desbloqueado';
     div.innerHTML = `
-      <span class="emoji">${locked ? '❓' : mp.icon}</span>
-      <div class="name">${locked ? '???' : mp.name}</div>
-      <div class="price">${locked ? 'Secreto' : on ? 'Activo' : 'Gratis'}</div>
+      <span class="emoji">${secret ? '❓' : mp.icon}</span>
+      <div class="name">${secret ? '???' : mp.name}</div>
+      <div class="price">${priceText}</div>
       ${on ? '<span class="check">✓</span>' : ''}
     `;
     div.onclick = () => {
-      if (locked) {
-        note.textContent = `🔒 Mapa secreto · consigue ${mp.unlockCoins} monedas`;
-        return;
+      if (!owned) {
+        if (secret) {
+          note.textContent = `🔒 Mapa secreto · consigue ${mp.unlockScore.toLocaleString('es-MX')} puntos`;
+          return;
+        }
+        if (coins < mp.price) {
+          note.textContent = 'No tienes suficientes monedas 🪙';
+          return;
+        }
+        coins -= mp.price;
+        coinsEl.textContent = coins;
+        unlockedMaps.push(mp.id);
       }
       if (mapId !== mp.id) {
         hazards = []; impacts = []; hazardTimer = 1.2; banner = 0; bannerText = ''; bannerShown = false; shake = 0;
@@ -1446,8 +1632,8 @@ function loop(n) {
       playSound('score', 0.22);
     }
 
-    // Aceleración más suave y con tope
-    speed = Math.min(speed + dt * 5.8, 780);
+    // La velocidad aumenta SIEMPRE y sin tope: la aceleración crece con la propia velocidad.
+    speed += dt * (9 + speed * 0.006);
 
     // Física del dino
     const prevY = d.y;
@@ -1462,18 +1648,18 @@ function loop(n) {
     // Generación de obstáculos
     const lastO = obs[obs.length - 1];
     if (!lastO || lastO.x + lastO.w <= W - obstacleGap) {
-      const bird = score > 50 && Math.random() < 0.36;
+      const bird = score > 50 && Math.random() < 0.4;
       if (bird) {
-        const hs = [10, 48, 90];
+        // Todas las aves vuelan a la altura de la cabeza: hay que AGACHARSE (saltar no basta)
         obs.push({
           x: W + 40,
           type: 'bird',
-          s: 48,
+          s: 56,
           k: 1,
           n: 1,
           w: 42,
           h: 28,
-          h0: hs[Math.floor(Math.random() * 3)]
+          h0: 48
         });
       } else {
         const k = 0.82 + Math.random() * 0.38;
@@ -1489,7 +1675,7 @@ function loop(n) {
           h0: 0
         });
       }
-      obstacleGap = speed * (0.75 + Math.random() * 0.55);
+      obstacleGap = speed * (0.5 + Math.random() * 0.4);
     }
 
     // Mover obstáculos y nubes
@@ -1603,14 +1789,14 @@ pabloImg.onload = () => draw();
 // ========== Input ==========
 addEventListener('keydown', e => {
   if (e.code === 'KeyH') { showHit = !showHit; draw(); }
-  if (e.code === 'Space' || e.code === 'ArrowUp') {
+  if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
     e.preventDefault();
     if (over) start(); else jump();
   }
-  if (e.code === 'ArrowDown') { e.preventDefault(); setDucking(true); }
+  if (e.code === 'ArrowDown' || e.code === 'KeyS') { e.preventDefault(); setDucking(true); }
 });
 addEventListener('keyup', e => {
-  if (e.code === 'ArrowDown') setDucking(false);
+  if (e.code === 'ArrowDown' || e.code === 'KeyS') setDucking(false);
 });
 
 let sy = null, sw = false, pointerJumped = false;
@@ -1735,6 +1921,39 @@ shopBtn.onclick = () => {
 };
 closeShop.onclick = () => shopPanel.classList.remove('open');
 
+// ========== Pinito secreto: 3 toques = mapa Navideño ==========
+const toastEl = document.getElementById('toast');
+let toastTimer = null;
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3400);
+}
+
+const pinito = document.getElementById('pinito');
+let pinTaps = 0, pinTimer = null;
+pinito.onclick = () => {
+  pinito.blur(); // que la barra espaciadora no cuente como toque
+  pinito.classList.remove('wiggle');
+  void pinito.offsetWidth;
+  pinito.classList.add('wiggle');
+  if (unlockedMaps.includes(NAVIDAD_MAP_ID)) {
+    toast('🎄 Ya tienes el mapa Navideño · está en la tienda, sección Mapas');
+    return;
+  }
+  pinTaps++;
+  clearTimeout(pinTimer);
+  pinTimer = setTimeout(() => { pinTaps = 0; }, 1500);
+  if (pinTaps >= 3) {
+    pinTaps = 0;
+    unlockedMaps.push(NAVIDAD_MAP_ID);
+    saveProgress();
+    toast('🎄 ¡Mapa Navideño desbloqueado! Ya está en la tienda, sección Mapas');
+    if (shopPanel.classList.contains('open')) renderShop();
+  }
+};
+
 // ========== Leaderboard ==========
 function curName() {
   return (nameIn.value.trim() || '').slice(0, 14);
@@ -1761,14 +1980,17 @@ function render(docs) {
   });
 }
 
-const q = query(collection(db, 'scores'), orderBy('score', 'desc'), limit(10));
+// Tabla reiniciada a 0: se ignoran los puntajes guardados antes de esta fecha (misma colección, sin cambiar reglas)
+const SCORES_COL = 'scores';
+const RESET_TS = 1796398547958;
+const q = query(collection(db, SCORES_COL), where('ts', '>=', RESET_TS), orderBy('ts', 'desc'), limit(500));
 onSnapshot(q, snap => {
-  render(snap.docs);
-  if (snap.docs.length) {
-    topScore = snap.docs[0].data().score || 0;
-  } else {
-    topScore = 0;
-  }
+  const top = snap.docs
+    .filter(d => (d.data().score || 0) > 0)
+    .sort((a, b) => (b.data().score || 0) - (a.data().score || 0))
+    .slice(0, 10);
+  render(top);
+  topScore = top.length ? (top[0].data().score || 0) : 0;
   if (!note.textContent.includes('monedas') && !note.textContent.includes('#1')) {
     note.textContent = 'Tabla global · todos los jugadores';
   }
@@ -1779,8 +2001,8 @@ onSnapshot(q, snap => {
 
 (async () => {
   try {
-    const mine = await getDoc(doc(db, 'scores', myId));
-    if (mine.exists()) best = mine.data().score || 0;
+    const mine = await getDoc(doc(db, SCORES_COL, myId));
+    if (mine.exists() && (mine.data().ts || 0) >= RESET_TS) best = mine.data().score || 0;
   } catch (e) {}
 })();
 
@@ -1798,7 +2020,7 @@ async function submit(sc) {
   }
 
   try {
-    await setDoc(doc(db, 'scores', myId), {
+    await setDoc(doc(db, SCORES_COL, myId), {
       name: rawName.slice(0, 14),
       score: sc,
       ts: Date.now()
@@ -1815,7 +2037,7 @@ nameIn.onchange = async () => {
   try { localStorage.setItem('dino-name', nameIn.value); } catch (e) {}
   if (best > 0) {
     try {
-      await setDoc(doc(db, 'scores', myId), { name: curName() }, { merge: true });
+      await setDoc(doc(db, SCORES_COL, myId), { name: curName() }, { merge: true });
     } catch (e) {}
   }
 };
