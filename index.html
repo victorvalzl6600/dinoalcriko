@@ -408,7 +408,6 @@ const DINO_SKINS = [
   { id: 'dragon', emoji: '🐉', name: 'Dragón', price: 150 },
   { id: 'lizard', emoji: '🦎', name: 'Lagarto', price: 60 },
   { id: 'croc', emoji: '🐊', name: 'Croc', price: 100 },
-  { id: 'rex2', emoji: '🦖', name: 'Rex Dorado', price: 200 },
   { id: 'ghost', emoji: '👻', name: 'Fantasma', price: 120 },
   { id: 'robot', emoji: '🤖', name: 'Robot', price: 180 },
   { id: 'peacock', emoji: '🦚', name: 'Pavo Real', price: 220 },
@@ -500,6 +499,10 @@ try {
   if (rw) rewardsClaimed = rw;
 } catch (e) {}
 
+const validDinoSkinIds = new Set(DINO_SKINS.map(skin => skin.id));
+unlocked.dino = unlocked.dino.filter(id => validDinoSkinIds.has(id));
+if (!validDinoSkinIds.has(selected.dino) || !unlocked.dino.includes(selected.dino)) selected.dino = 'default';
+
 if (mapId === EXISOTOS_MAP_ID) {
   pendingExisotosMap = true;
   mapId = 'classic';
@@ -510,7 +513,7 @@ coinsEl.textContent = coins;
 document.documentElement.setAttribute('data-theme', theme);
 themeBtn.textContent = theme === 'dark' ? '☀️' : '🌙';
 
-let d, obs, speed, score, obstacleGap, over, run = false, t = 0, last = 0, clouds = [];
+let d, obs, speed, score, obstacleGap, over, run = false, t = 0, last = 0, accumulator = 0, clouds = [];
 let shownScore = -1;
 let scrollX = 0, hazards = [], impacts = [], hazardTimer = 1.2, banner = 0, bannerText = '', shake = 0, bannerShown = false;
 let myId = null, best = 0;
@@ -588,6 +591,7 @@ function reset() {
   score = 0;
   over = false;
   t = 0;
+  accumulator = 0;
   scrollX = 0; hazards = []; impacts = []; hazardTimer = 1.2; banner = 0; bannerText = ''; shake = 0; bannerShown = false;
   clouds = [
     { x: 180, y: 70 },
@@ -624,6 +628,7 @@ function start() {
   run = true;
   shownScore = -1;
   btn.textContent = '▶ JUGAR';
+  accumulator = 0;
   last = performance.now();
   // Pre-cargar sonidos en la primera interacción del usuario
   Object.keys(SFX).forEach(k => {
@@ -773,7 +778,7 @@ function box() {
 // (volteo, escala, agachado), así coincide píxel a píxel con lo que ves.
 function dinoMask(skin, duck) {
   const sx = skin.img ? (duck ? 1.18 : 1) : (duck ? -1.18 : -1);
-  const sy = duck ? 0.66 : 1;
+  const sy = duck ? 0.58 : 1;
   return buildMask('dino:' + skin.id + ':' + (duck ? 'd' : 's') + ':' + (skin.img ? pabloImg.complete : 1), (g, ox, oy) => {
     g.save();
     g.translate(ox, oy);
@@ -1614,7 +1619,12 @@ function drawScene(isDark) {
 function renderMaps() {
   const el = document.getElementById('mapSkins');
   el.innerHTML = '';
-  MAPS.forEach(mp => {
+  const isSecretMap = mp => !ownsMap(mp) && (mp.hidden || mp.unlockScore || mp.rankRestricted);
+  const mapOrder = [
+    ...MAPS.filter(mp => !isSecretMap(mp)).sort(compareStorePrices),
+    ...MAPS.filter(isSecretMap).sort(compareStorePrices)
+  ];
+  mapOrder.forEach(mp => {
     const owned = ownsMap(mp);
     if (mp.hidden && !owned) return; // el mapa oculto solo aparece cuando ya lo tienes
     const on = mapId === mp.id;
@@ -1665,16 +1675,25 @@ function renderMaps() {
   });
 }
 
+function compareStorePrices(a, b) {
+  const priceA = a.price > 0 ? a.price : 0;
+  const priceB = b.price > 0 ? b.price : 0;
+  return priceA - priceB;
+}
+
+const FIXED_STEP = 1 / 120;
 function loop(n) {
   if (!run) return;
 
-  // Delta time más estable (máximo 33ms ≈ 30fps mínimo)
-  let dt = (n - last) / 1000;
-  if (dt > 0.033) dt = 0.033;
-  if (dt < 0) dt = 0;
+  let elapsed = (n - last) / 1000;
+  if (elapsed > 0.05) elapsed = 0.05;
+  if (elapsed < 0) elapsed = 0;
   last = n;
+  accumulator += elapsed;
 
-  if (!over) {
+  while (accumulator >= FIXED_STEP && !over) {
+    const dt = FIXED_STEP;
+    accumulator -= FIXED_STEP;
     t += dt;
     const prevScore = score;
     score += dt * speed / 26;
@@ -1704,16 +1723,16 @@ function loop(n) {
     if (!lastO || lastO.x + lastO.w <= W - obstacleGap) {
       const bird = score > 50 && Math.random() < 0.4;
       if (bird) {
-        // Todas las aves vuelan a la altura de la cabeza: hay que AGACHARSE (saltar no basta)
+        const lowBird = Math.random() < 0.5;
         obs.push({
           x: W + 40,
           type: 'bird',
-          s: 56,
+          s: lowBird ? 48 : 56,
           k: 1,
           n: 1,
           w: 42,
-          h: 28,
-          h0: 48
+          h: lowBird ? 24 : 28,
+          h0: lowBird ? 40 : 48
         });
       } else {
         const k = 0.82 + Math.random() * 0.38;
@@ -1801,12 +1820,12 @@ function drawFrame() {
   x.translate(cx, cy);
   if (dinoSkin.img) {
     // Skin con imagen (sin voltear)
-    x.scale(d.duck ? 1.18 : 1, d.duck ? 0.66 : 1);
+    x.scale(d.duck ? 1.18 : 1, d.duck ? 0.58 : 1);
     if (pabloImg.complete && pabloImg.naturalWidth) {
       x.drawImage(pabloImg, -26, -23.5, 52, 47);
     }
   } else {
-    x.scale(d.duck ? -1.18 : -1, d.duck ? 0.66 : 1);
+    x.scale(d.duck ? -1.18 : -1, d.duck ? 0.58 : 1);
     x.font = '48px serif';
     x.fillText(dinoSkin.emoji, 0, 1);
   }
@@ -1905,7 +1924,16 @@ function renderShop() {
   function fill(containerId, skins, type) {
     const el = document.getElementById(containerId);
     el.innerHTML = '';
-    skins.forEach(skin => {
+    const isSecretSkin = skin => {
+      const need = skin.milestone || skin.minHi || 0;
+      return !unlocked[type].includes(skin.id) &&
+        (skin.hiddenUntilUnlocked || (need > 0 && hi < need));
+    };
+    const skinOrder = [
+      ...skins.filter(skin => !isSecretSkin(skin)).sort(compareStorePrices),
+      ...skins.filter(isSecretSkin).sort(compareStorePrices)
+    ];
+    skinOrder.forEach(skin => {
       const isUnlocked = unlocked[type].includes(skin.id);
       const isSelected = selected[type] === skin.id;
       const isMilestone = skin.price === -1;
