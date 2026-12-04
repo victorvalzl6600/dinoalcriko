@@ -415,6 +415,7 @@ const DINO_SKINS = [
   // Recompensas de récord (no se compran)
   { id: 'unicorn', emoji: '🦄', name: 'Unicornio ★', price: -1, milestone: 1500 },
   { id: 'king', emoji: '👑', name: 'Rey Supremo ★★', price: -1, milestone: 2000 },
+  { id: 'gingerbread', emoji: '🦌', name: 'Reno', price: -1, hiddenUntilUnlocked: true },
   // Skin final: se desbloquea al alcanzar 20 000 puntos
   { id: 'pablillo', emoji: '', img: PABLO_IMG, name: 'Pablillo ★★★', price: -1, minHi: 20000 },
 ];
@@ -428,6 +429,7 @@ const OBS_SKINS = [
   { id: 'mushroom', emoji: '🍄', name: 'Hongo', price: 110 },
   { id: 'cactus2', emoji: '🪴', name: 'Maceta', price: 40 },
   { id: 'building', emoji: '🏢', name: 'Edificio', price: 160 },
+  { id: 'candy', emoji: '🎁', name: 'Regalo', price: 90 },
   // Recompensa 1500
   { id: 'crystal', emoji: '💎', name: 'Peso Pluma ★', price: -1, milestone: 1500 },
 ];
@@ -439,6 +441,7 @@ const BIRD_SKINS = [
   { id: 'owl', emoji: '🦉', name: 'Búho', price: 120 },
   { id: 'parrot', emoji: '🦜', name: 'Loro', price: 140 },
   { id: 'phoenix', emoji: '🔥', name: 'Fénix', price: 220 },
+  { id: 'santa-sleigh', emoji: '🛷', name: 'Trineo de Santa', price: 180 },
   // Recompensa 2000
   { id: 'rainbow', emoji: '🌈', name: 'Arcoíris ★★', price: -1, milestone: 2000 },
 ];
@@ -467,8 +470,13 @@ let theme = 'dark';
 let mapId = 'classic';
 const CONALEP_MAP_ID = 'conalep';
 const NAVIDAD_MAP_ID = 'navidad';
+const EXISOTOS_MAP_ID = 'exisotos';
+const GINGERBREAD_PINE = { x: 525, size: 30 };
 const CONALEP_UNLOCK_SCORE = 10000;
 const PABLILLO_UNLOCK_SCORE = 20000;
+let isTopThree = false;
+let leaderboardLoaded = false;
+let pendingExisotosMap = false;
 let rewardsClaimed = { r1500: false, r2000: false }; // (sin uso, compatibilidad con guardados)
 
 try {
@@ -491,6 +499,11 @@ try {
   const rw = JSON.parse(localStorage.getItem('dino-rewards') || 'null');
   if (rw) rewardsClaimed = rw;
 } catch (e) {}
+
+if (mapId === EXISOTOS_MAP_ID) {
+  pendingExisotosMap = true;
+  mapId = 'classic';
+}
 
 hEl.textContent = hi;
 coinsEl.textContent = coins;
@@ -1153,11 +1166,13 @@ const MAPS = [
   { id: 'jurassic', name: 'Era Jurásica', icon: '🌋', price: 200 },
   { id: 'nuclear', name: 'Ciudad nuclear', icon: '☢️', price: 250 },
   { id: CONALEP_MAP_ID, name: 'Conalep', icon: '🏫', unlockScore: CONALEP_UNLOCK_SCORE },
+  { id: EXISOTOS_MAP_ID, name: 'Mapa de Exisotos', icon: '🏆', rankRestricted: true },
   // Oculto: no aparece en la tienda; se consigue tocando el pinito 3 veces
   { id: NAVIDAD_MAP_ID, name: 'Navideño', icon: '🎄', hidden: true },
 ];
 
 function ownsMap(mp) {
+  if (mp.rankRestricted) return leaderboardLoaded && isTopThree;
   if (!mp.price && !mp.unlockScore && !mp.hidden) return true; // Clásico
   return unlockedMaps.includes(mp.id);
 }
@@ -1166,6 +1181,7 @@ function ownsMap(mp) {
 (function keepCurrentMap() {
   const mp = MAPS.find(m => m.id === mapId);
   if (!mp) { mapId = 'classic'; return; }
+  if (mp.id === EXISOTOS_MAP_ID) return;
   if (ownsMap(mp)) return;
   if (mp.price > 0) { unlockedMaps.push(mp.id); saveProgress(); }
   else mapId = 'classic';
@@ -1179,6 +1195,7 @@ const PAL = {
   nuclear: { sky: [[0, '#10150f'], [0.58, '#3f4a27'], [1, '#8a6b32']], line: '#a3a34b', fill: '#282a20', dash: '#69633a' },
   conalep: { sky: [[0, '#7dd3fc'], [0.72, '#dbeafe'], [1, '#fef3c7']], line: '#64748b', fill: '#475569', dash: '#94a3b8' },
   navidad: { sky: [[0, '#0b1d3a'], [0.6, '#1e3a5f'], [1, '#4a7ba3']], line: '#f8fafc', fill: '#e2e8f0', dash: '#94a3b8' },
+  exisotos: { sky: [[0, '#d4af37'], [1, '#d4af37']], line: '#fff1a8', fill: '#c9a227', dash: '#facc15' },
 };
 
 const silCache = {};
@@ -1373,6 +1390,9 @@ function sceneNavidad(T) {
     }
     x.globalAlpha = 1;
   });
+  if (!unlocked.dino.includes('gingerbread')) {
+    deco('🌲', GINGERBREAD_PINE.size, '#14532d', wrapX(GINGERBREAD_PINE.x, 0.16, T, 120), G + 6, 0.55);
+  }
   deco('⛄', 54, null, wrapX(340, 0.16, T, 120), G + 4, 0.95);
 
   // Santa y su reno cruzando el cielo
@@ -1411,6 +1431,32 @@ function sceneNavidad(T) {
     const fy = (i * 53 + T * 0.3 * sp) % (G + 10);
     x.globalAlpha = 0.5 + (i % 3) * 0.18;
     x.beginPath(); x.arc(fx, fy, 1.4 + (i % 3) * 0.7, 0, Math.PI * 2); x.fill();
+  }
+  x.globalAlpha = 1;
+}
+
+function sceneExisotos(T) {
+  for (let i = 0; i < 18; i++) {
+    const px = wrapX(i * 83 + 30, -0.025, T, 20);
+    const py = ((i * 47 + T * (0.25 + (i % 4) * 0.06)) % (G + 70)) - 25;
+    const size = 7 + (i % 3) * 2;
+    x.globalAlpha = 0.72 + (i % 3) * 0.09;
+    x.fillStyle = i % 2 ? '#e0f2fe' : '#67e8f9';
+    x.beginPath();
+    x.moveTo(px, py - size);
+    x.lineTo(px + size * 0.7, py);
+    x.lineTo(px, py + size);
+    x.lineTo(px - size * 0.7, py);
+    x.closePath();
+    x.fill();
+    x.strokeStyle = '#ffffff';
+    x.lineWidth = 1.5;
+    x.beginPath();
+    x.moveTo(px, py - size);
+    x.lineTo(px, py + size);
+    x.moveTo(px - size * 0.7, py);
+    x.lineTo(px + size * 0.7, py);
+    x.stroke();
   }
   x.globalAlpha = 1;
 }
@@ -1552,6 +1598,7 @@ function drawScene(isDark) {
   else if (mapId === 'nuclear') sceneNuclear(T);
   else if (mapId === CONALEP_MAP_ID) sceneConalep(T);
   else if (mapId === NAVIDAD_MAP_ID) sceneNavidad(T);
+  else if (mapId === EXISOTOS_MAP_ID) sceneExisotos(T);
   else sceneJurassic(T);
 
   // Suelo
@@ -1572,10 +1619,12 @@ function renderMaps() {
     if (mp.hidden && !owned) return; // el mapa oculto solo aparece cuando ya lo tienes
     const on = mapId === mp.id;
     const secret = !!mp.unlockScore && !owned;
+    const rankRestricted = !!mp.rankRestricted && !owned;
     const div = document.createElement('div');
     div.className = 'skin' + (on ? ' selected' : '') + (!owned ? ' locked' : '');
     let priceText;
-    if (secret) priceText = 'Secreto';
+    if (rankRestricted) priceText = 'Exclusivo top 3';
+    else if (secret) priceText = 'Secreto';
     else if (!owned) priceText = mp.price + ' 🪙';
     else if (on) priceText = 'Activo';
     else priceText = mp.price ? 'Comprado' : mp.id === 'classic' ? 'Gratis' : 'Desbloqueado';
@@ -1587,6 +1636,10 @@ function renderMaps() {
     `;
     div.onclick = () => {
       if (!owned) {
+        if (rankRestricted) {
+          note.textContent = '🔒 El Mapa de Exisotos es exclusivo para los primeros 3 lugares';
+          return;
+        }
         if (secret) {
           note.textContent = `🔒 Mapa secreto · consigue ${mp.unlockScore.toLocaleString('es-MX')} puntos`;
           return;
@@ -1602,6 +1655,7 @@ function renderMaps() {
       if (mapId !== mp.id) {
         hazards = []; impacts = []; hazardTimer = 1.2; banner = 0; bannerText = ''; bannerShown = false; shake = 0;
       }
+      pendingExisotosMap = false;
       mapId = mp.id;
       saveProgress();
       renderShop();
@@ -1801,6 +1855,7 @@ addEventListener('keyup', e => {
 
 let sy = null, sw = false, pointerJumped = false;
 c.addEventListener('pointerdown', e => {
+  if (collectGingerbreadPine(e)) { sy = null; return; }
   sy = e.clientY;
   sw = false;
   pointerJumped = false;
@@ -1856,7 +1911,7 @@ function renderShop() {
       const isMilestone = skin.price === -1;
       // Skins secretas: ocultas hasta alcanzar el récord necesario
       const need = skin.milestone || skin.minHi || 0;
-      const secret = !isUnlocked && need > 0 && hi < need;
+      const secret = !isUnlocked && (skin.hiddenUntilUnlocked || (need > 0 && hi < need));
       const div = document.createElement('div');
       div.className = 'skin' + (isSelected ? ' selected' : '') + (!isUnlocked ? ' locked' : '');
 
@@ -1884,7 +1939,9 @@ function renderShop() {
       div.onclick = () => {
         if (!isUnlocked) {
           if (secret) {
-            note.textContent = '🔒 Skin secreta · sigue jugando para descubrirla';
+            note.textContent = skin.hiddenUntilUnlocked
+              ? '🔒 Encuentra el pino escondido en el mapa Navideño'
+              : '🔒 Skin secreta · sigue jugando para descubrirla';
             return;
           }
           if (isMilestone) {
@@ -1929,6 +1986,23 @@ function toast(msg) {
   toastEl.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3400);
+}
+
+function collectGingerbreadPine(e) {
+  if (mapId !== NAVIDAD_MAP_ID || unlocked.dino.includes('gingerbread')) return false;
+  const rect = c.getBoundingClientRect();
+  const px = (e.clientX - rect.left) * W / rect.width;
+  const py = (e.clientY - rect.top) * H / rect.height;
+  const pineX = wrapX(GINGERBREAD_PINE.x, 0.16, scrollX, 120);
+  const radius = GINGERBREAD_PINE.size * 0.8;
+  if (Math.abs(px - pineX) > radius || py < G - GINGERBREAD_PINE.size * 1.25 || py > G) return false;
+
+  unlockSkin('dino', 'gingerbread');
+  saveProgress();
+  toast('🦌 ¡Pino secreto encontrado! Reno desbloqueado en la tienda');
+  if (shopPanel.classList.contains('open')) renderShop();
+  draw();
+  return true;
 }
 
 const pinito = document.getElementById('pinito');
@@ -1984,17 +2058,36 @@ function render(docs) {
 const SCORES_COL = 'scores';
 const RESET_TS = 1796398547958;
 const q = query(collection(db, SCORES_COL), where('ts', '>=', RESET_TS), orderBy('ts', 'desc'), limit(500));
+function syncExisotosMapAccess(eligible) {
+  isTopThree = eligible;
+  leaderboardLoaded = true;
+  if (pendingExisotosMap) {
+    pendingExisotosMap = false;
+    if (isTopThree) mapId = EXISOTOS_MAP_ID;
+    saveProgress();
+    draw();
+  }
+  if (mapId === EXISOTOS_MAP_ID && !isTopThree) {
+    mapId = 'classic';
+    saveProgress();
+    draw();
+  }
+  if (shopPanel.classList.contains('open')) renderShop();
+}
+
 onSnapshot(q, snap => {
   const top = snap.docs
     .filter(d => (d.data().score || 0) > 0)
     .sort((a, b) => (b.data().score || 0) - (a.data().score || 0))
     .slice(0, 10);
   render(top);
+  syncExisotosMapAccess(top.slice(0, 3).some(d => d.id === myId));
   topScore = top.length ? (top[0].data().score || 0) : 0;
   if (!note.textContent.includes('monedas') && !note.textContent.includes('#1')) {
     note.textContent = 'Tabla global · todos los jugadores';
   }
 }, err => {
+  syncExisotosMapAccess(false);
   note.textContent = 'Error al cargar la tabla. Revisa las reglas de Firebase.';
   console.error(err);
 });
